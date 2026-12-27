@@ -17,7 +17,7 @@ describe('Worker deployment config', function () {
 
     function generate(config, extra = {}) {
         const env = { ...process.env };
-        for (const key of ['WRANGLER_CONFIG', 'WORKER_NAME', 'WORKER_VARS', 'D1_DATABASE_ID', 'KV_NAMESPACE_ID', 'R2_BUCKET_NAME', 'EXPIRY_CLEANUP_CRON']) {
+        for (const key of ['WRANGLER_CONFIG', 'WORKER_NAME', 'WORKER_VARS', 'D1_DATABASE_ID', 'KV_NAMESPACE_ID', 'R2_BUCKET_NAME', 'MAINTENANCE_CRON']) {
             delete env[key];
         }
         Object.assign(env, { RUNNER_TEMP: directory, GITHUB_OUTPUT: join(directory, 'outputs'), ...extra });
@@ -30,7 +30,7 @@ describe('Worker deployment config', function () {
     it('generates a deployable Worker config with storage, Cron and public variables', () => {
         const result = generate(JSON.stringify({ workers_dev: false, observability: { enabled: true } }), {
             D1_DATABASE_ID: 'database-test', KV_NAMESPACE_ID: 'kv-test', R2_BUCKET_NAME: 'bucket-test',
-            EXPIRY_CLEANUP_CRON: '*/30 * * * *',
+            MAINTENANCE_CRON: '*/30 * * * *',
             WORKER_VARS: JSON.stringify({ TEXT: 'public-value', SECRET: { value: 'secret-value', type: 'secret' } }),
         });
         assert.equal(result.status, 0, result.stderr);
@@ -50,6 +50,16 @@ describe('Worker deployment config', function () {
         assert.ok(!result.toml.includes('secret-value'));
         assert.ok(!(result.stdout + result.stderr).includes('secret-value'));
         assert.deepEqual(JSON.parse(readFileSync(join(directory, 'worker-secrets.json'), 'utf8')), { SECRET: 'secret-value' });
+    });
+
+    it('uses one maintenance trigger and leaves it optional', () => {
+        const result = generate(undefined, { MAINTENANCE_CRON: '*/15 * * * *' });
+        assert.equal(result.status, 0, result.stderr);
+        const config = readWorkerConfig({ config: join(directory, 'wrangler.toml') }, { hideWarnings: true });
+        assert.deepEqual(config.triggers.crons, ['*/15 * * * *']);
+        assert.doesNotMatch(generate().toml, /\[triggers\]/);
+        assert.doesNotMatch(generate(undefined, { MAINTENANCE_CRON: 'off' }).toml, /\[triggers\]/);
+        assert.notEqual(generate(undefined, { MAINTENANCE_CRON: 'bad' }).status, 0);
     });
 
     for (const [reason, config] of [['override of a managed binding', '{"assets":{}}'], ['malformed JSON', '{']]) {
